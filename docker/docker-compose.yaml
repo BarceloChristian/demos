@@ -22,3 +22,42 @@ services:
     network_mode: host
     restart: "no"
     command: ros2 run rmw_zenoh_cpp rmw_zenohd
+
+  isaac-sim:
+    image: pai_isaac:latest
+    depends_on:
+      zenoh-router:
+        condition: service_started
+    runtime: nvidia
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    environment:
+      - ACCEPT_EULA=Y
+      - PRIVACY_CONSENT=N
+      - DISPLAY=${DISPLAY:-}
+      - RMW_IMPLEMENTATION=rmw_zenoh_cpp
+      - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}
+      # Override at runtime to point at a freshly-rendered URDF if needed.
+      - PAI_ISAAC_URDF=/tmp/pai_isaac/so_arm.urdf
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix
+      - ~/.Xauthority:/root/.Xauthority:ro
+      # Share the rendered URDF between the host launch and the container.
+      - /tmp/pai_isaac:/tmp/pai_isaac
+      # Persist Isaac Sim caches between runs.
+      - isaac-cache-kit:/root/.cache/ov
+      - isaac-cache-ov:/root/.local/share/ov
+      - isaac-sim-cache:/isaac-sim/kit/cache
+
+    network_mode: host
+    restart: "no"
+
+volumes:
+  isaac-cache-kit:
+  isaac-cache-ov:
+  isaac-sim-cache:

@@ -1,0 +1,80 @@
+<?xml version="1.0" ?>
+<!--
+  Robot description for the Isaac Sim variant of the SO-ARM101 bringup.
+
+  The Isaac Sim process owns the physics. The host-side ros2_control_node
+  uses `topic_based_ros2_control/TopicBasedSystem` to expose the joints to
+  ros2_controllers via two `sensor_msgs/JointState` topics:
+
+    * `/robot_joint_commands`  (host  -> Isaac, position targets)
+    * `/robot_joint_states`    (Isaac -> host, current state)
+
+  This keeps the same controller graph used in Gazebo/MuJoCo
+  (forward_position_controller / joint_trajectory_controller +
+  joint_state_broadcaster), so all downstream tools (`/forward_position
+  _controller/commands`, MoveIt, rosetta, leader teleop) work unchanged.
+-->
+<robot xmlns:xacro="http://wiki.ros.org/xacro" name="isaac_so_101arm">
+
+  <xacro:arg
+    name="urdf_file"
+    default="$(find so_arm101_description)/urdf/so_arm101_macro.xacro"
+  />
+  <xacro:arg name="prefix" default="" />
+  <xacro:arg name="color" default="0.2 0.7 0.85 1.0" />
+  <xacro:arg name="cam_static_xyz" default="0.0 0.0 0.50" />
+  <xacro:arg name="cam_static_rpy" default="3.6652 0.0 -1.5708" />
+
+  <xacro:arg name="x" default="0.38" />
+  <xacro:arg name="y" default="0.0" />
+  <xacro:arg name="z" default="0.4" />
+  <xacro:arg name="roll" default="0.0" />
+  <xacro:arg name="pitch" default="0.0" />
+  <xacro:arg name="yaw" default="3.14159" />
+
+  <!-- Topic-based ros2_control bridge to the Isaac Sim runner -->
+  <xacro:arg name="joint_commands_topic" default="/robot_joint_commands" />
+  <xacro:arg name="joint_states_topic"   default="/robot_joint_states" />
+
+  <xacro:include filename="$(arg urdf_file)" />
+
+  <link name="world" />
+  <xacro:so_arm101 prefix="$(arg prefix)"
+                   parent="world"
+                   color="$(arg color)"
+                   x="$(arg x)" y="$(arg y)" z="$(arg z)"
+                   roll="$(arg roll)" pitch="$(arg pitch)" yaw="$(arg yaw)" />
+
+  <!-- Camera frames identical to gz/mujoco bringups -->
+  <xacro:include filename="$(find pai_bringup)/urdf/cameras.xacro" />
+  <xacro:pai_cameras prefix="$(arg prefix)"
+    cam_static_xyz="$(arg cam_static_xyz)"
+    cam_static_rpy="$(arg cam_static_rpy)" />
+
+  <ros2_control name="IsaacSimSystem" type="system">
+    <hardware>
+      <plugin>topic_based_ros2_control/TopicBasedSystem</plugin>
+      <param name="joint_commands_topic">$(arg joint_commands_topic)</param>
+      <param name="joint_states_topic">$(arg joint_states_topic)</param>
+      <!-- Position-only command stream; mirror in state -->
+      <param name="trigger_joint_command_threshold">1.0e-5</param>
+      <param name="sum_wrapped_joint_states">false</param>
+    </hardware>
+
+    <xacro:macro name="topic_joint" params="name">
+      <joint name="${name}">
+        <command_interface name="position" />
+        <state_interface name="position" />
+        <state_interface name="velocity" />
+      </joint>
+    </xacro:macro>
+
+    <xacro:topic_joint name="$(arg prefix)shoulder_pan_joint" />
+    <xacro:topic_joint name="$(arg prefix)shoulder_lift_joint" />
+    <xacro:topic_joint name="$(arg prefix)elbow_flex_joint" />
+    <xacro:topic_joint name="$(arg prefix)wrist_flex_joint" />
+    <xacro:topic_joint name="$(arg prefix)wrist_roll_joint" />
+    <xacro:topic_joint name="$(arg prefix)gripper_joint" />
+  </ros2_control>
+
+</robot>

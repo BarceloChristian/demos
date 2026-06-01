@@ -1,0 +1,84 @@
+[package]
+title = "PAI Isaac Sim runtime"
+description = """
+Minimal Isaac Sim experience used by pai_isaac to host the SO-ARM101 demo.
+"""
+version = "0.1.0"
+keywords = ["isaac-sim", "pai", "so-arm101"]
+category = "Simulation"
+
+[dependencies]
+# Core Isaac Sim 5.x runtime (extensions live under the `isaacsim.*` namespace).
+"isaacsim.core.api" = {}
+"isaacsim.core.utils" = {}
+"isaacsim.core.prims" = {}
+"omni.kit.uiapp" = {}
+"omni.physx" = {}
+"omni.physx.fabric" = {}
+"omni.usd" = {}
+# URDF importer (5.x location).
+"isaacsim.asset.importer.urdf" = {}
+# Camera / sensor APIs used by pai_isaac.cameras.
+"isaacsim.sensors.camera" = {}
+# NOTE: We intentionally do NOT depend on `isaacsim.ros2.bridge` here. Our
+# Python runner uses system rclpy (sourced from /opt/ros/jazzy in the
+# container) directly with rmw_zenoh_cpp, so the Isaac-side ROS 2 bridge
+# extension is not needed. Loading it would also fail because Isaac Sim's
+# bundled jazzy distro does not ship librmw_zenoh_cpp.so.
+
+[settings]
+# Loop-runner — fixed-step decoupled physics + rendering.
+app.runLoops.main.rateLimitEnabled = true
+app.runLoops.main.rateLimitFrequency = 30          # rendering rate (Hz)
+app.runLoops.main.rateLimitUsePrecisionSleep = true
+app.runLoops.present.enabled = false               # no swapchain present in headless
+
+# Physics
+physics.updateRate = 60                            # Hz
+physics.useFastCache = true
+physics.fabricUpdateTransformations = true
+physics.fabricUpdateVelocities = true
+physics.fabricUpdateJointStates = true
+
+# Renderer — keep viewport cheap.
+renderer.enabled = "rtx"
+renderer.active = "rtx"
+rtx.ecoMode.enabled = true
+rtx.translucency.enabled = false
+rtx.reflections.enabled = false
+rtx.indirectDiffuse.enabled = false
+rtx.post.aa.op = 1                                 # FXAA — cheapest AA
+
+# Window / viewport — keep tiny when GUI is enabled; render targets for the
+# robot cameras are decoupled and use their own resolutions.
+app.window.width = 1280
+app.window.height = 720
+app.viewport.defaults.tickRate = 30
+app.viewport.defaults.fillViewport = false
+app.viewport.defaults.resolution = [640, 360]
+
+# Disable assorted subsystems we don't use to lower idle CPU/GPU.
+exts."omni.kit.menu.utils".scriptingEnabled = false
+exts."omni.kit.menu.create".enabled = false
+exts."omni.kit.menu.edit".enabled = false
+exts."omni.kit.menu.file".enabled = false
+exts."omni.kit.window.content_browser".enabled = false
+exts."omni.kit.window.stage".enabled = false
+exts."omni.kit.window.console".enabled = false
+
+# Force-disable telemetry.
+telemetry.enableAnonymousData = false
+telemetry.enableAnonymousAppName = false
+
+# Make Isaac Sim's bundled extension folders discoverable so kit doesn't try
+# to download every dependency from the public registry on first launch.
+# Our experience file lives outside `/isaac-sim/apps`, so we pin absolute
+# paths here (sub-table of [settings] above).
+[settings.app.exts.folders]
+'++' = [
+    "/isaac-sim/apps",
+    "/isaac-sim/exts",
+    "/isaac-sim/extscache",
+    "/isaac-sim/extsUser",
+    "/isaac-sim/extsDeprecated",
+]

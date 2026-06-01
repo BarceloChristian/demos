@@ -1,0 +1,86 @@
+# Runtime configuration for the Isaac Sim SO-ARM101 scene.
+#
+# Read by `pai_isaac.runner` inside the Isaac Sim container. Keep this file in
+# sync with:
+#   * pai_description/world/so_arm_table.sdf  (Gazebo + MuJoCo source of truth)
+#   * pai_bringup/urdf/cameras.xacro          (camera frame names + poses)
+#   * pai_isaac/urdf/so_arm_isaac.urdf.xacro  (joint names + topic_based topics)
+#
+# All lengths are in metres, angles in radians.
+
+simulation:
+  physics_dt: 0.01666667   # 60 Hz physics
+  rendering_dt: 0.03333333 # 30 Hz rendering — drives the camera publish rate
+  use_fabric: true
+  start_paused: false
+
+ros:
+  joint_commands_topic: /robot_joint_commands
+  joint_states_topic: /robot_joint_states
+  joint_states_publish_rate_hz: 100.0
+  use_sim_time: true
+
+robot:
+  # The host-side launch passes --robot-urdf <path> at startup so the runner
+  # imports the same description published on /robot_description by RSP.
+  joint_names:
+    - shoulder_pan_joint
+    - shoulder_lift_joint
+    - elbow_flex_joint
+    - wrist_flex_joint
+    - wrist_roll_joint
+    - gripper_joint
+  initial_positions: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+  base_pose:
+    xyz: [0.38, 0.0, 0.4]
+    rpy: [0.0, 0.0, 3.14159]
+
+# Mirrors the table model in pai_description/world/so_arm_table.sdf
+scene:
+  ground_plane:
+    size: [3.0, 3.0]
+    color: [0.2, 0.3, 0.4]
+  light:
+    type: spot
+    pose_xyz: [0.0, 0.0, 2.0]
+    intensity: 1.5
+    color: [1.0, 1.0, 1.0]
+    outer_angle: 1.5
+  table:
+    pose_xyz: [0.2, 0.0, 0.38]
+    top_size: [0.66, 0.6, 0.026]
+    top_color: [0.18, 0.18, 0.2]
+    leg_size: [0.03, 0.03, 0.367]
+    leg_color: [0.82, 0.84, 0.86]
+    leg_offsets:
+      - [-0.315,  0.285, -0.1965]   # front-left
+      - [ 0.315,  0.285, -0.1965]   # front-right
+      - [-0.315, -0.285, -0.1965]   # back-left
+      - [ 0.315, -0.285, -0.1965]   # back-right
+
+# Cameras
+cameras:
+  - name: wrist_camera
+    parent_frame: gripper_link        # follows end-effector
+    frame_id: wrist_camera_link
+    image_topic: /wrist_camera/image_raw
+    info_topic: /wrist_camera/camera_info
+    # cam_wrist_xyz / cam_wrist_rpy from cameras.xacro
+    pose_xyz: [0.0, 0.065, -0.03]
+    pose_rpy: [2.618, 0.0, 0.0]
+    width: 640
+    height: 480
+    horizontal_fov: 1.2217
+    publish_rate_hz: 30.0
+  - name: static_camera
+    parent_frame: world
+    frame_id: static_camera_link
+    # cam_static_xyz / cam_static_rpy: overridden from launch via env vars below
+    pose_xyz: [0.0, 0.0, 0.50]
+    pose_rpy: [3.6652, 0.0, -1.5708]
+    image_topic: /static_camera/image_raw
+    info_topic: /static_camera/camera_info
+    width: 640
+    height: 480
+    horizontal_fov: 1.2217
+    publish_rate_hz: 30.0

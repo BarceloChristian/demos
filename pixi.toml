@@ -38,6 +38,27 @@ so-arm-leader = { cmd = ["ros2", "launch", "pai_leader_teleop", "leader_bringup.
 so-arm-real = { cmd = ["ros2", "launch", "pai_bringup", "so_arm_real_bringup.launch.py"] }
 so-arm-gz = { cmd = ["ros2", "launch", "pai_bringup", "so_arm_gz_bringup.launch.py"] }
 so-arm-mujoco = { cmd = ["ros2", "launch", "pai_bringup", "so_arm_mujoco_bringup.launch.py"] }
+# Isaac Sim variant. The Isaac runtime lives in a Docker container — bring it
+# up via `pixi run isaac-up` (or `docker compose up isaac-sim`) before/while
+# running this task. The host-side launch starts robot_state_publisher,
+# controller_manager (topic_based_ros2_control), and RViz.
+so-arm-isaac = { cmd = [
+  "ros2",
+  "launch",
+  "pai_isaac",
+  "so_arm_isaac_bringup.launch.py",
+] }
+isaac-build = { cmd = [
+  "docker", "buildx", "build", "-f", "docker/Dockerfile.isaac", "-t", "pai_isaac:latest", "--load", ".",
+] }
+isaac-up = { cmd = ["docker", "compose", "-f", "docker/docker-compose.yaml", "up", "isaac-sim"] }
+isaac-down = { cmd = ["docker", "compose", "-f", "docker/docker-compose.yaml", "down", "isaac-sim"] }
+# Render the URDF the Isaac container will load and place it where the
+# compose volume mount expects it (/tmp/pai_isaac/so_arm.urdf).
+isaac-render-urdf = { cmd = [
+  "bash", "-lc",
+  "mkdir -p /tmp/pai_isaac && ros2 run xacro xacro $(ros2 pkg prefix pai_isaac)/share/pai_isaac/urdf/so_arm_isaac.urdf.xacro -o /tmp/pai_isaac/so_arm.urdf",
+] }
 rosetta-record-mujoco = { cmd = [
   "ros2",
   "launch",
@@ -45,6 +66,14 @@ rosetta-record-mujoco = { cmd = [
   "episode_recorder_launch.py",
   "contract_path:=$(ros2 pkg prefix pai_data_collection)/share/pai_data_collection/config/rosetta/so_arm101.yaml",
   "bag_base_dir:=datasets/so_arm101_mujoco/bags",
+] }
+rosetta-record-isaac = { cmd = [
+  "ros2",
+  "launch",
+  "rosetta",
+  "episode_recorder_launch.py",
+  "contract_path:=$(ros2 pkg prefix pai_data_collection)/share/pai_data_collection/config/rosetta/so_arm101.yaml",
+  "bag_base_dir:=datasets/so_arm101_isaac/bags",
 ] }
 test-joints = { cmd = [
   "ros2",

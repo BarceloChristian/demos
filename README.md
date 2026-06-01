@@ -73,6 +73,7 @@ source ~/ws_pai/install/setup.bash
 | **pai_data_collection** | Configuration and scripts for collecting demonstration datasets via the Rosetta ROS 2–LeRobot bridge                                                           |
 | **pai_description**     | Scene-level SDF world definitions — single source of truth for both Gazebo (loaded natively) and MuJoCo (converted to MJCF at launch time via `sdformat_mjcf`) |
 | **pai_assets**          | Shared 3D model assets (meshes, textures) used by the demo scenes                                                                                              |
+| **pai_isaac**           | Isaac Sim variant — host-side ros2_control bringup (via `topic_based_ros2_control`) plus a Python runtime executed inside the `isaac-sim` Docker container     |
 
 ### External (imported via `pai.repos`)
 
@@ -135,6 +136,51 @@ ros2 launch pai_bringup so_arm_mujoco_bringup.launch.py
 > ```bash
 > pixi run so-arm-mujoco
 > ```
+
+### Isaac Sim
+
+Isaac Sim runs in a Docker container (NVIDIA NGC `isaac-sim` image) and talks
+to the host-side ROS 2 stack over the same Zenoh router used elsewhere. The
+container owns physics, rendering, and the cameras; the host owns
+`robot_state_publisher`, `controller_manager`, and RViz. The two sides are
+glued together by [`topic_based_ros2_control`](https://github.com/PickNikRobotics/topic_based_ros2_control),
+so all downstream tooling (LeRobot, Rosetta, leader teleop, MoveIt) works
+unchanged.
+
+**One-time setup:**
+
+```bash
+# Build the Isaac container (requires NVIDIA Container Toolkit).
+pixi run isaac-build
+```
+
+**Run:**
+
+```bash
+# Terminal 1 — Zenoh router (host)
+pixi run start_zenoh
+
+# Terminal 2 — render the URDF the container will load and start Isaac Sim
+pixi run isaac-render-urdf
+pixi run isaac-up
+
+# Terminal 3 — host-side bringup (RSP + controller_manager + RViz)
+pixi run so-arm-isaac
+```
+
+The Isaac runner is configured by
+[`pai_isaac/config/isaac/runtime.yaml`](pai_isaac/config/isaac/runtime.yaml)
+(joints, scene, cameras, ROS topics) and the custom
+[`pai_isaac/config/isaac/pai_isaac.kit`](pai_isaac/config/isaac/pai_isaac.kit)
+experience (physics 60 Hz, rendering 30 Hz, minimal viewport).
+
+> [!NOTE]
+> The Isaac scene is built programmatically in
+> [`pai_isaac/pai_isaac/scene.py`](pai_isaac/pai_isaac/scene.py) to mirror the
+> table/ground/light defined in
+> [`pai_description/world/so_arm_table.sdf`](pai_description/world/so_arm_table.sdf).
+> Geometry parameters (table size, leg offsets, light pose) are kept in sync
+> via `runtime.yaml`.
 
 ### Real hardware
 
