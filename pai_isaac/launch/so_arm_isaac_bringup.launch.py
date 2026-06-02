@@ -10,8 +10,7 @@ Mirrors :file:`pai_bringup/launch/so_arm_gz_bringup.launch.py` and
   * ``ros2_control_node`` with ``topic_based_ros2_control/TopicBasedSystem``
   * Standard controller spawners + RViz (via ``so_arm_common.launch.py``)
 
-What runs **inside the isaac-sim Docker container** (started separately, e.g.
-``docker compose up isaac-sim``):
+What runs **in a separate terminal** via the ``isaac`` pixi environment:
 
   * ``pai_isaac.runner`` via ``scripts/run_isaac.py`` — owns physics, cameras,
     ``/clock`` and the ``/robot_joint_{commands,states}`` topics consumed by
@@ -19,17 +18,27 @@ What runs **inside the isaac-sim Docker container** (started separately, e.g.
 
 The two sides exchange messages over the project-wide Zenoh router started
 with ``pixi run start_zenoh``.
+
+Typical launch sequence::
+
+    # Terminal 1
+    pixi run start_zenoh
+
+    # Terminal 2 — render URDF then start Isaac Sim natively via pixi
+    pixi run isaac-render-urdf
+    pixi run -e isaac run-isaac-sim
+
+    # Terminal 3 — this launch file
+    pixi run so-arm-isaac
 """
 
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
-    ExecuteProcess,
     IncludeLaunchDescription,
     LogInfo,
     OpaqueFunction,
 )
-from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
@@ -56,7 +65,6 @@ def launch_setup(context, *args, **kwargs):
     yaw = LaunchConfiguration("yaw").perform(context)
     joint_commands_topic = LaunchConfiguration("joint_commands_topic").perform(context)
     joint_states_topic = LaunchConfiguration("joint_states_topic").perform(context)
-    start_isaac_container = LaunchConfiguration("start_isaac_container")
 
     description_xacro_args = (
         f"prefix:={prefix}"
@@ -117,27 +125,13 @@ def launch_setup(context, *args, **kwargs):
         LogInfo(
             msg=(
                 "pai_isaac host bringup: launching controller_manager with "
-                "topic_based_ros2_control. Make sure the isaac-sim container is "
-                "running (e.g. `docker compose up isaac-sim`)."
+                "topic_based_ros2_control. Make sure the Isaac Sim runtime is "
+                "running (`pixi run -e isaac run-isaac-sim`)."
             )
         ),
         common,
         ros2_control_node,
     ]
-
-    isaac_container = ExecuteProcess(
-        cmd=[
-            "docker",
-            "compose",
-            "-f",
-            PathJoinSubstitution([FindPackageShare("pai_isaac"), "..", "..", "..", "..", "docker", "docker-compose.yaml"]),
-            "up",
-            "isaac-sim",
-        ],
-        output="screen",
-        condition=IfCondition(start_isaac_container),
-    )
-    nodes.append(isaac_container)
 
     return nodes
 
@@ -198,11 +192,6 @@ def generate_launch_description():
             "joint_states_topic",
             default_value="/robot_joint_states",
             description="Topic the hardware interface SUBSCRIBES to (Isaac publishes joint states).",
-        ),
-        DeclareLaunchArgument(
-            "start_isaac_container",
-            default_value="false",
-            description="If true, run `docker compose up isaac-sim` as part of the launch graph.",
         ),
     ]
     return LaunchDescription([*declared_arguments, OpaqueFunction(function=launch_setup)])

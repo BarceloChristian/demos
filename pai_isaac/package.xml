@@ -8,9 +8,10 @@
 
     Provides a host-side ROS 2 launch (robot_state_publisher, controller_manager
     with the topic_based_ros2_control hardware interface, RViz) and the Python
-    runtime that runs inside an Isaac Sim container, exchanging joint
+    runtime that runs in the native ``isaac`` pixi environment, exchanging joint
     commands/states and camera images with ROS 2 over the same Zenoh router used
-    by the rest of the project.
+    by the rest of the project. Isaac Sim is installed via pip from NVIDIA's
+    package index (https://pypi.nvidia.com) — no Docker required.
   </description>
 
   <maintainer email="johndoe@example.com">John Doe</maintainer>

@@ -9,8 +9,13 @@
 # All lengths are in metres, angles in radians.
 
 simulation:
-  physics_dt: 0.01666667   # 60 Hz physics
-  rendering_dt: 0.03333333 # 30 Hz rendering — drives the camera publish rate
+  # Use the exact float representation of 1/60 so that
+  # `rateLimitFrequency = 1 / rendering_dt` rounds to 60.0 exactly. Truncated
+  # values like 0.01666667 give 59.99999988, which then fails the camera's
+  # `render_freq % camera_freq == 0` check (see
+  # isaacsim.sensors.camera/.../camera.py::set_frequency).
+  physics_dt: 0.016666666666666666    # 60 Hz physics
+  rendering_dt: 0.016666666666666666  # 60 Hz render (divides 30 Hz cameras)
   use_fabric: true
   start_paused: false
 

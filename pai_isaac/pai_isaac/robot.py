@@ -18,6 +18,45 @@ if TYPE_CHECKING:
     from .config import RobotCfg
 
 
+def _find_articulation_root_candidates(root_path: str) -> List[str]:
+    """Return every descendant of ``root_path`` that has
+    ``UsdPhysics.ArticulationRootAPI`` plus any prim that owns at least one
+    ``UsdPhysics.RevoluteJoint`` / ``PrismaticJoint`` child. Ordered most
+    likely-to-work first (deepest articulation-root first, then joint parents).
+
+    SingleArticulation can be picky: pointing it at a wrapping Xform yields
+    ``dof_names == []``, and pointing it at a child link beneath the joints
+    yields the same. We try each candidate until one returns DoFs.
+    """
+    try:
+        from isaacsim.core.utils.stage import get_current_stage  # type: ignore
+    except ImportError:  # pragma: no cover - 4.x fallback
+        from omni.isaac.core.utils.stage import get_current_stage  # type: ignore
+    from pxr import Usd, UsdPhysics
+
+    stage = get_current_stage()
+    root_prim = stage.GetPrimAtPath(root_path)
+    if not root_prim or not root_prim.IsValid():
+        return []
+
+    art_roots: List[str] = []
+    joint_parents: List[str] = []
+    for prim in Usd.PrimRange(root_prim, Usd.TraverseInstanceProxies()):
+        if prim.HasAPI(UsdPhysics.ArticulationRootAPI):
+            art_roots.append(str(prim.GetPath()))
+        if prim.IsA(UsdPhysics.RevoluteJoint) or prim.IsA(UsdPhysics.PrismaticJoint):
+            parent_path = str(prim.GetParent().GetPath())
+            if parent_path not in joint_parents:
+                joint_parents.append(parent_path)
+    # Deepest first — Isaac usually wants the prim closest to the joints.
+    art_roots.sort(key=lambda p: p.count("/"), reverse=True)
+    out: List[str] = []
+    for p in [*art_roots, *joint_parents]:
+        if p not in out:
+            out.append(p)
+    return out
+
+
 class SoArmRobot:
     """Wraps the imported SO-ARM articulation."""
 
@@ -30,6 +69,75 @@ class SoArmRobot:
         self._joint_order: List[str] = list(robot_cfg.joint_names)
         # Index map filled in once the articulation is initialized.
         self._dof_indices: Optional[List[int]] = None
+
+    # --------------------------------------------------------------- helpers
+    @staticmethod
+    def _sanitize_urdf(urdf_path: str) -> str:
+        """Drop ghost-root links so the URDF importer produces a PhysX-valid
+        articulation. Returns the path to the sanitized URDF (or the original
+        path if no changes are needed).
+
+        Background: ``urdf_usd_converter`` (the bundled converter Isaac uses)
+        special-cases the URDF root link. If it's a "ghost link" (no inertial,
+        visuals, or collisions) every joint's ``physics:body0`` rel is set to
+        the wrapping default-prim Xform instead of the joint's true parent
+        link. PhysX then fails to register the articulation.
+        """
+        import xml.etree.ElementTree as ET
+
+        tree = ET.parse(urdf_path)
+        root = tree.getroot()
+
+        # Build link->element map and parent counts via the joints.
+        links = {l.get("name"): l for l in root.findall("link")}
+        joints = root.findall("joint")
+        child_links = {j.find("child").get("link") for j in joints if j.find("child") is not None}
+        root_link_names = [n for n in links if n not in child_links]
+        if len(root_link_names) != 1:
+            return urdf_path  # don't touch ambiguous trees
+        root_name = root_link_names[0]
+        root_elem = links[root_name]
+
+        def _is_ghost(link_elem) -> bool:
+            return (
+                link_elem.find("inertial") is None
+                and not link_elem.findall("visual")
+                and not link_elem.findall("collision")
+            )
+
+        if not _is_ghost(root_elem):
+            return urdf_path  # already a valid PhysX root
+
+        # Find the single fixed joint that connects root -> child, retarget
+        # its child as the new root, and delete the joint + ghost link.
+        fixed_joints = [
+            j for j in joints
+            if j.find("parent") is not None
+            and j.find("parent").get("link") == root_name
+            and (j.get("type") == "fixed")
+        ]
+        if len(fixed_joints) != 1:
+            return urdf_path
+        joint_to_drop = fixed_joints[0]
+        new_root = joint_to_drop.find("child").get("link")
+        if new_root not in links:
+            return urdf_path
+
+        root.remove(joint_to_drop)
+        root.remove(root_elem)
+
+        out_path = os.path.join(
+            os.path.dirname(os.path.abspath(urdf_path)),
+            os.path.splitext(os.path.basename(urdf_path))[0] + "_physx.urdf",
+        )
+        tree.write(out_path, encoding="utf-8", xml_declaration=True)
+        print(
+            f"[pai_isaac.robot] Sanitized URDF: dropped ghost root '{root_name}' "
+            f"and fixed joint '{joint_to_drop.get('name')}', new root='{new_root}'. "
+            f"Wrote {out_path}",
+            flush=True,
+        )
+        return out_path
 
     # ------------------------------------------------------------------ build
     def import_and_spawn(self) -> str:
@@ -44,11 +152,23 @@ class SoArmRobot:
         # removed.
         from isaacsim.asset.importer.urdf import URDFImporter, URDFImporterConfig  # type: ignore
 
+        # Sanitize the URDF before handing it to the importer. The bundled
+        # ``urdf_usd_converter`` checks whether the root URDF link is a "ghost
+        # link" (no inertia, visuals, or collisions) and, if so, sets every
+        # joint's ``physics:body0`` rel to the wrapping default-prim Xform
+        # instead of the joint's actual parent link. PhysX then sees joints
+        # whose body0 has no rigid body and rejects the articulation, leaving
+        # ``SingleArticulation.dof_names`` empty. Most ROS URDFs declare an
+        # empty ``world`` link plus a fixed joint to ``base_link`` for
+        # robot_state_publisher; strip both so the converter treats
+        # ``base_link`` as the real root.
+        urdf_path = self._sanitize_urdf(self._urdf_path)
+
         # Write USD assets next to the URDF (the launcher places it under
         # /tmp/pai_isaac which is mounted writable in docker-compose).
-        urdf_dir = os.path.dirname(os.path.abspath(self._urdf_path))
+        urdf_dir = os.path.dirname(os.path.abspath(urdf_path))
         cfg = URDFImporterConfig(
-            urdf_path=os.path.abspath(self._urdf_path),
+            urdf_path=os.path.abspath(urdf_path),
             usd_path=urdf_dir,
             merge_mesh=False,
             collision_from_visuals=False,
@@ -60,7 +180,7 @@ class SoArmRobot:
 
         # The converter writes ``<usd_path>/<robot_name>/<robot_name>.usda``
         # whose root prim is named after the URDF basename.
-        robot_name = os.path.splitext(os.path.basename(self._urdf_path))[0]
+        robot_name = os.path.splitext(os.path.basename(urdf_path))[0]
         prim_path = f"/{robot_name}"
 
         try:
@@ -69,6 +189,22 @@ class SoArmRobot:
             from omni.isaac.core.utils.stage import add_reference_to_stage  # type: ignore
 
         add_reference_to_stage(usd_path=usd_path, prim_path=prim_path)
+
+        # Isaac Sim 6's URDF importer wraps the Physics variant in a *payload*
+        # (``payloads/Physics/physx.usda``). Payloads are not loaded by default
+        # when the asset is added via add_reference_to_stage, so PhysX never
+        # sees the joints / ArticulationRootAPI and SingleArticulation returns
+        # an empty DoF list. Force-load the full payload subtree here.
+        try:
+            from isaacsim.core.utils.stage import get_current_stage  # type: ignore
+        except ImportError:  # pragma: no cover - 4.x fallback
+            from omni.isaac.core.utils.stage import get_current_stage  # type: ignore
+        from pxr import Usd
+
+        stage = get_current_stage()
+        ref_prim = stage.GetPrimAtPath(prim_path)
+        if ref_prim and ref_prim.IsValid():
+            ref_prim.Load(Usd.LoadWithDescendants)
 
         # Place the base at the configured pose. SO-ARM URDF already encodes
         # the spawn pose via xacro args, but we still call set_world_pose to
@@ -122,15 +258,40 @@ class SoArmRobot:
         except ImportError:  # pragma: no cover - 4.x fallback
             from omni.isaac.core.articulations import Articulation
 
-        self._articulation = Articulation(prim_path=articulation_prim_path, name="so_arm101")
-        self._articulation.initialize()
+        # `articulation_prim_path` is the Xform that holds the URDF reference
+        # (e.g. ``/so_arm``). Isaac's URDF importer puts the actual
+        # ArticulationRootAPI on a descendant prim (the URDF root link,
+        # typically ``/<spawn>/<robot_name>``). SingleArticulation will return
+        # an empty ``dof_names`` list if it's pointed at the Xform instead of
+        # the articulation root, so resolve the descendant first.
+        candidates = _find_articulation_root_candidates(articulation_prim_path)
+        resolved_path = articulation_prim_path
+        last_error: Optional[Exception] = None
+        for candidate in [articulation_prim_path, *candidates]:
+            try:
+                art = Articulation(prim_path=candidate, name="so_arm101")
+                art.initialize()
+                if list(art.dof_names or []):
+                    self._articulation = art
+                    resolved_path = candidate
+                    break
+            except Exception as exc:  # noqa: BLE001 - try next candidate
+                last_error = exc
+        if self._articulation is None:
+            raise RuntimeError(
+                f"No articulation with DoFs found under {articulation_prim_path}. "
+                f"Tried: {[articulation_prim_path, *candidates]}. "
+                f"Last error: {last_error}"
+            )
 
         dof_names = list(self._articulation.dof_names or [])
         try:
             self._dof_indices = [dof_names.index(n) for n in self._joint_order]
         except ValueError as exc:
             raise RuntimeError(
-                f"Joint missing from articulation. Wanted {self._joint_order}, got {dof_names}"
+                f"Joint missing from articulation at {resolved_path} "
+                f"(searched under {articulation_prim_path}). "
+                f"Wanted {self._joint_order}, got {dof_names}"
             ) from exc
 
         # Apply the initial joint configuration.

@@ -1,9 +1,10 @@
 """Isaac Sim runtime for the SO-ARM101 demo.
 
-This package is consumed by scripts/run_isaac.py, which is in turn invoked
-by Isaac Sim's python.sh inside the isaac-sim Docker container. It
-**must not** be imported from a regular ROS 2 / pixi process — it depends on
-Isaac Sim's bundled Python (isaacsim namespace, 5.x; omni.isaac.kit on 4.x) being available.
+This package is installed as a pip dependency (``isaacsim``) in the ``isaac``
+pixi environment and invoked via ``pai_isaac/scripts/run_isaac.py``. It
+**must not** be imported from the default pixi environment — it depends on
+Isaac Sim's Python modules (``isaacsim`` namespace, 5.x/6.x; ``omni.isaac.kit``
+on 4.x) which are only available after ``pixi install -e isaac``.
 
 Module layout:
     config.py    Dataclasses + YAML loader for ``config/isaac/runtime.yaml``.

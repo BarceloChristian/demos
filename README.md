@@ -73,7 +73,7 @@ source ~/ws_pai/install/setup.bash
 | **pai_data_collection** | Configuration and scripts for collecting demonstration datasets via the Rosetta ROS 2–LeRobot bridge                                                           |
 | **pai_description**     | Scene-level SDF world definitions — single source of truth for both Gazebo (loaded natively) and MuJoCo (converted to MJCF at launch time via `sdformat_mjcf`) |
 | **pai_assets**          | Shared 3D model assets (meshes, textures) used by the demo scenes                                                                                              |
-| **pai_isaac**           | Isaac Sim variant — host-side ros2_control bringup (via `topic_based_ros2_control`) plus a Python runtime executed inside the `isaac-sim` Docker container     |
+| **pai_isaac**           | Isaac Sim variant — host-side ros2_control bringup (via `topic_based_ros2_control`) plus a Python runtime installed natively via pip in the `isaac` pixi environment |
 
 ### External (imported via `pai.repos`)
 
@@ -139,30 +139,30 @@ ros2 launch pai_bringup so_arm_mujoco_bringup.launch.py
 
 ### Isaac Sim
 
-Isaac Sim runs in a Docker container (NVIDIA NGC `isaac-sim` image) and talks
-to the host-side ROS 2 stack over the same Zenoh router used elsewhere. The
-container owns physics, rendering, and the cameras; the host owns
-`robot_state_publisher`, `controller_manager`, and RViz. The two sides are
-glued together by [`topic_based_ros2_control`](https://github.com/PickNikRobotics/topic_based_ros2_control),
+Isaac Sim is installed natively via pip from NVIDIA's package index into a
+dedicated **`isaac`** pixi environment — no Docker required. The Isaac process
+owns physics, rendering, and cameras; the host owns `robot_state_publisher`,
+`controller_manager`, and RViz. The two sides are glued together by
+[`topic_based_ros2_control`](https://github.com/PickNikRobotics/topic_based_ros2_control),
 so all downstream tooling (LeRobot, Rosetta, leader teleop, MoveIt) works
 unchanged.
 
 **One-time setup:**
 
 ```bash
-# Build the Isaac container (requires NVIDIA Container Toolkit).
-pixi run isaac-build
+# Install the isaac pixi environment (downloads ~10 GB of Isaac Sim wheels).
+pixi install -e isaac
 ```
 
 **Run:**
 
 ```bash
-# Terminal 1 — Zenoh router (host)
+# Terminal 1 — Zenoh router
 pixi run start_zenoh
 
-# Terminal 2 — render the URDF the container will load and start Isaac Sim
+# Terminal 2 — render the robot URDF, then start Isaac Sim
 pixi run isaac-render-urdf
-pixi run isaac-up
+pixi run -e isaac run-isaac-sim
 
 # Terminal 3 — host-side bringup (RSP + controller_manager + RViz)
 pixi run so-arm-isaac

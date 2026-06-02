@@ -58,6 +58,18 @@ def run(runtime_cfg: "RuntimeCfg", urdf_path: str, simulation_app) -> int:
 
     # ---- Reset world ----------------------------------------------------
     sim_ctx.reset()
+    # PhysX needs the timeline to be running (and a couple of frames stepped)
+    # before SingleArticulation.initialize() can enumerate DoFs — otherwise
+    # `dof_names` comes back empty. See Isaac's own
+    # isaacsim.ros2.nodes/tests/test_joint_state.py which does
+    # ``timeline.play(); simulate(0.5)`` *before* the SingleArticulation init.
+    if not runtime_cfg.simulation.start_paused:
+        sim_ctx.play()
+    # Step physics (not just app.update()) so PhysX parses the stage and
+    # registers the articulation, otherwise SingleArticulation.initialize()
+    # finds no DoFs.
+    for _ in range(5):
+        sim_ctx.step(render=True)
     robot.bind_articulation(robot_prim_path)
 
     # State for the joint-state publish throttle.
@@ -92,8 +104,8 @@ def run(runtime_cfg: "RuntimeCfg", urdf_path: str, simulation_app) -> int:
     sim_ctx.add_physics_callback("pai_isaac_physics", physics_step)
     sim_ctx.add_render_callback("pai_isaac_render", render_step)
 
-    if not runtime_cfg.simulation.start_paused:
-        sim_ctx.play()
+    # Timeline already started above (before bind_articulation) when
+    # start_paused == False. Nothing else to do here.
 
     # ---- Main loop ------------------------------------------------------
     try:

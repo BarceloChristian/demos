@@ -8,6 +8,19 @@ version = "0.1.0"
 [environments]
 dev = ["dev"]
 ci = ["ci"]
+# Isaac Sim environment — installs isaacsim via pip from NVIDIA's PyPI index.
+# Use `pixi run -e isaac run-isaac-sim` to start the Isaac Sim runtime.
+# no-default-feature: exclude default feature so we don't inherit lerobot,
+# ros-kilted-cv-bridge (pins opencv 4.13), and other ML deps that conflict
+# with Isaac Sim's strict pypi version requirements.
+# platforms: Isaac Sim only ships x86_64 (manylinux) wheels — aarch64 is unsupported.
+isaac = {features = ["isaac"], no-default-feature = true}
+
+# Allow pip to resolve isaacsim packages from NVIDIA's private index.
+# unsafe-best-match: search all indexes so the NVIDIA index is not shadowed by PyPI.
+[pypi-options]
+extra-index-urls = ["https://pypi.nvidia.com"]
+index-strategy = "unsafe-best-match"
 
 [feature.dev.tasks]
 build = { cmd = ["colcon", "build", "--symlink-install", "--cmake-args", "-DCMAKE_BUILD_TYPE=Debug"] }
@@ -38,23 +51,18 @@ so-arm-leader = { cmd = ["ros2", "launch", "pai_leader_teleop", "leader_bringup.
 so-arm-real = { cmd = ["ros2", "launch", "pai_bringup", "so_arm_real_bringup.launch.py"] }
 so-arm-gz = { cmd = ["ros2", "launch", "pai_bringup", "so_arm_gz_bringup.launch.py"] }
 so-arm-mujoco = { cmd = ["ros2", "launch", "pai_bringup", "so_arm_mujoco_bringup.launch.py"] }
-# Isaac Sim variant. The Isaac runtime lives in a Docker container — bring it
-# up via `pixi run isaac-up` (or `docker compose up isaac-sim`) before/while
-# running this task. The host-side launch starts robot_state_publisher,
-# controller_manager (topic_based_ros2_control), and RViz.
+# Isaac Sim variant.
+# Terminal 1: pixi run start_zenoh
+# Terminal 2: pixi run isaac-render-urdf && pixi run -e isaac run-isaac-sim
+# Terminal 3: pixi run so-arm-isaac
 so-arm-isaac = { cmd = [
   "ros2",
   "launch",
   "pai_isaac",
   "so_arm_isaac_bringup.launch.py",
 ] }
-isaac-build = { cmd = [
-  "docker", "buildx", "build", "-f", "docker/Dockerfile.isaac", "-t", "pai_isaac:latest", "--load", ".",
-] }
-isaac-up = { cmd = ["docker", "compose", "-f", "docker/docker-compose.yaml", "up", "isaac-sim"] }
-isaac-down = { cmd = ["docker", "compose", "-f", "docker/docker-compose.yaml", "down", "isaac-sim"] }
-# Render the URDF the Isaac container will load and place it where the
-# compose volume mount expects it (/tmp/pai_isaac/so_arm.urdf).
+# Render the URDF that the Isaac runner will load.
+# Output path must match the --robot-urdf arg passed to run-isaac-sim.
 isaac-render-urdf = { cmd = [
   "bash", "-lc",
   "mkdir -p /tmp/pai_isaac && ros2 run xacro xacro $(ros2 pkg prefix pai_isaac)/share/pai_isaac/urdf/so_arm_isaac.urdf.xacro -o /tmp/pai_isaac/so_arm.urdf",
@@ -202,3 +210,85 @@ ROS_DISTRO = "kilted"
 RMW_IMPLEMENTATION = "rmw_zenoh_cpp"
 # uv/PyPI: large wheels (e.g. torch) need a longer per-request timeout than the default 30s
 UV_HTTP_TIMEOUT = "600"
+
+# ---- Isaac Sim environment -----------------------------------------------
+# Installs isaacsim directly via pip from NVIDIA's PyPI index.
+# Inherits all default feature deps (ROS kilted, rclpy, rmw_zenoh_cpp, etc.).
+#
+# Usage:
+#   pixi install -e isaac
+#   pixi run isaac-render-urdf   # render URDF in default env first
+#   pixi run -e isaac run-isaac-sim
+
+# Isaac Sim 6.x wheels require glibc >= 2.35 (manylinux_2_35).
+# Ubuntu 24.04 ships glibc 2.39, so this is safe on the target host.
+[feature.isaac.system-requirements]
+libc = {family = "glibc", version = "2.35"}
+
+[feature.isaac.dependencies]
+# Minimal ROS 2 deps needed by pai_isaac.bridge (rclpy + the 3 msg packages
+# it imports). Kept intentionally narrow: every additional ros-kilted-*
+# package risks pinning a PyPI dep (typing-extensions, jinja2, psutil, …)
+# at a version that conflicts with Isaac Sim's strict exact-version reqs.
+python = "3.12.*"
+# Isaac Sim 6.0.0 (isaacsim-kernel) hard-pins specific exact versions of
+# typing-extensions and numpy. The conda solver for the ROS packages picks
+# newer versions which makes uv refuse to install isaacsim. Force the exact
+# versions Isaac Sim wants at the conda layer.
+typing_extensions = "==4.12.2"
+numpy = "==2.3.1"
+packaging = "==26.0"
+ros-kilted-rclpy = "*"
+ros-kilted-sensor-msgs = "*"
+ros-kilted-rosgraph-msgs = "*"
+ros-kilted-std-msgs = "*"
+
+[feature.isaac.activation.env]
+ACCEPT_EULA = "Y"
+OMNI_KIT_ALLOW_ROOT = "1"
+OMNI_ENV_PRIVACY_CONSENT = "1"
+PYTHONUNBUFFERED = "1"
+
+# Isaac Sim's transitive deps include pre-release pins (e.g. tinyobjloader==2.0.0rc13).
+# Allow uv to consider pre-releases when resolving this feature's pypi deps.
+[feature.isaac.pypi-options]
+prerelease-mode = "allow"
+
+[feature.isaac.pypi-dependencies]
+# isaacsim wheels only exist for linux-64 (manylinux_2_35_x86_64).
+# Declared here so the section exists; the actual dep is in target.linux-64.
+
+[feature.isaac.target.linux-64.pypi-dependencies]
+# NVIDIA Isaac Sim — fetched from the NVIDIA PyPI index declared in [pypi-options].
+# Pin to the same version used in docker/Dockerfile.isaac (ARG ISAAC_SIM_TAG).
+# The bare `isaacsim` wheel is only a metapackage — it pulls in `isaacsim-kernel`
+# but not the `simulation_app` extension or the Kit binary cache. The
+# documented install command is `pip install isaacsim[all,extscache]` (see
+# https://docs.isaacsim.omniverse.nvidia.com/latest/installation/install_python.html).
+#   - `all`        → every isaacsim-* extension (sim_app, core, ros2, sensor, …)
+#   - `extscache`  → bundled Kit + Kit-SDK + physics extension binaries
+isaacsim = { version = "==6.0.0.0", extras = ["all", "extscache"] }
+# NOTE: Isaac Sim 6.0.0 ships omni.replicator.core 1.13.4, which references
+# `warp.context.Kernel`. Modern warp-lang (>=1.10) moved that submodule to
+# `warp._src.context` and only re-exports individual symbols at the top
+# level, so the extension fails to load with:
+#   AttributeError: module 'warp' has no attribute 'context'
+# Pinning warp-lang doesn't help — even Isaac Sim's own bundled
+# `omni.warp.core-1.13.0` (in the Kit ext cache) has the same restructured
+# layout. We work around it by injecting a `warp.context` alias at the top
+# of pai_isaac/scripts/run_isaac.py, before `SimulationApp(...)` triggers
+# Kit's extension loader. If/when NVIDIA ships a patched replicator wheel,
+# the shim becomes a no-op.
+
+[feature.isaac.tasks]
+# --headless: the first launch compiles the RTX shader cache (can take many
+# minutes) and the windowed renderer can hang waiting on Vulkan/X11.
+# Drop --headless once you've confirmed a windowed run works on your host.
+run-isaac-sim = { cmd = [
+  "python",
+  "pai_isaac/scripts/run_isaac.py",
+  "--runtime-config", "pai_isaac/config/isaac/runtime.yaml",
+  "--robot-urdf", "/tmp/pai_isaac/so_arm.urdf",
+  "--kit", "pai_isaac/config/isaac/pai_isaac.kit",
+  "--headless",
+] }
